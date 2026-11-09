@@ -7,6 +7,7 @@ use Boquizo\RaHasher\Disc\Chd\Crc16;
 use Boquizo\RaHasher\Disc\DiscTrack;
 use Boquizo\RaHasher\Disc\Nintendo\NintendoDisc;
 use Boquizo\RaHasher\Disc\Rvz\LaggedFibonacciGenerator;
+use Boquizo\RaHasher\Disc\SpecialTrack;
 
 /**
  * Packs values into a binary string, most significant bit first, padding
@@ -719,4 +720,184 @@ function wbfsOnDisk(string $directory, string $image, array $cuts = [], string $
     }
 
     return $path;
+}
+
+const CDI_VERSION_2 = 0x80000004;
+
+const CDI_VERSION_3 = 0x80000005;
+
+const CDI_VERSION_3_5 = 0x80000006;
+
+/**
+ * A DiscJuggler image: the sectors of every track (a pregap of zeros, then
+ * the data, cut into whole sectors) followed by the descriptor and the
+ * trailer. With extras the descriptor has the blocks newer versions add.
+ *
+ * @param  list<list<array{mode: int, sectorBytes: int, pregap: int, data: string, total?: int, sectorSizeValue?: int}>>  $sessions
+ */
+function cdiImage(array $sessions, int $version = CDI_VERSION_3_5, bool $extras = false): string
+{
+    $mark = "\x00\x00\x01\x00\x00\x00\xFF\xFF\xFF\xFF";
+    $sectorSizeValues = [2048 => 0, 2336 => 1, 2352 => 2, 2448 => 4];
+    $data = '';
+    $descriptor = pack('v', count($sessions));
+    $lba = 0;
+
+    foreach ($sessions as $tracks) {
+        $descriptor .= pack('v', count($tracks));
+
+        foreach ($tracks as $track) {
+            $length = intdiv(mb_strlen($track['data'], '8bit'), $track['sectorBytes']);
+            $total = $track['total'] ?? $track['pregap'] + $length;
+            $data .= str_repeat("\0", $track['pregap'] * $track['sectorBytes']) . mb_substr($track['data'], 0, $length * $track['sectorBytes'], '8bit');
+            $descriptor .= pack('V', $extras ? 1 : 0) . ($extras ? str_repeat("\0", 8) : '')
+                . $mark . $mark . str_repeat("\0", 4) . chr(9) . 'track.cdi' . str_repeat("\0", 19)
+                . pack('V', $extras ? 0x80000000 : 0) . ($extras ? str_repeat("\0", 8) : '')
+                . "\0\0" . pack('VV', $track['pregap'], $length) . str_repeat("\0", 6) . pack('V', $track['mode']) . str_repeat("\0", 12)
+                . pack('VV', $lba, $total) . str_repeat("\0", 16) . pack('V', $track['sectorSizeValue'] ?? $sectorSizeValues[$track['sectorBytes']]) . str_repeat("\0", 29)
+                . ($version === CDI_VERSION_2 ? '' : str_repeat("\0", 5) . pack('V', $extras ? 0xFFFFFFFF : 0) . ($extras ? str_repeat("\0", 78) : ''));
+            $lba += $total;
+        }
+
+        $descriptor .= str_repeat("\0", $version === CDI_VERSION_2 ? 12 : 13);
+    }
+
+    $offset = $version === CDI_VERSION_3_5 ? mb_strlen($descriptor, '8bit') + 8 : mb_strlen($data, '8bit');
+
+    return $data . $descriptor . pack('VV', $version, $offset);
+}
+
+/** Writes the image to a file of the directory and returns its path. */
+function cdiOnDisk(string $directory, string $image, string $name = 'Game.cdi'): string
+{
+    $path = $directory . DIRECTORY_SEPARATOR . $name;
+    file_put_contents($path, $image);
+
+    return $path;
+}
+
+const JAGUAR_HEADER = 'ATARI APPROVED DATA HEADER ATRI ';
+
+/** The 16-bit words of the data swapped, as the byteswapped discs store it. */
+function jaguarSwap16(string $data): string
+{
+    return pack('n*', ...unpack('v*', $data));
+}
+
+/** A program of the given size that tells its bytes apart. */
+function jaguarProgram(int $size, string $label = 'program'): string
+{
+    return mb_substr(str_repeat(hash('sha256', $label, true), intdiv($size, 32) + 1), 0, $size, '8bit');
+}
+
+/**
+ * The sectors of the first track of the second session: the header at the
+ * offset, 4 bytes, the size and the program, cut into sectors of 2352 bytes.
+ *
+ * @return array<int, string>
+ */
+function jaguarSectors(string $program, int $headerOffset = 64, bool $byteswapped = false, ?int $size = null, int $firstSector = 0): array
+{
+    $logical = mb_str_pad('', $headerOffset, 'ATRI', STR_PAD_RIGHT, '8bit')
+        . JAGUAR_HEADER . "\0\0\0\0" . pack('N', $size ?? mb_strlen($program, '8bit')) . $program;
+
+    return jaguarSplit($logical, $byteswapped, $firstSector);
+}
+
+/** @return array<int, string> */
+function jaguarSplit(string $logical, bool $byteswapped, int $firstSector = 0): array
+{
+    $sectors = [];
+
+    foreach (mb_str_split(mb_str_pad($logical, 2352 * (int) ceil(mb_strlen($logical, '8bit') / 2352), "\0", STR_PAD_RIGHT, '8bit'), 2352, '8bit') as $index => $sector) {
+        $sectors[$firstSector + $index] = $byteswapped ? jaguarSwap16($sector) : $sector;
+    }
+
+    return $sectors;
+}
+
+/**
+ * The disc of a homebrew game: the loader on the second session and, on the
+ * second track, the KART data and the game.
+ *
+ * @return Closure(int|SpecialTrack): DiscTrack
+ */
+function homebrewDisc(string $loader, string $game, bool $withKart = true): Closure
+{
+    $logical = mb_str_pad('', 0xA6, "\0", STR_PAD_RIGHT, '8bit') . pack('N', mb_strlen($game, '8bit')) . $game;
+
+    if ($withKart) {
+        $logical = mb_substr($logical, 0, 0x5E, '8bit') . 'TRI!TRAK' . mb_substr($logical, 0x66, null, '8bit');
+    }
+
+    $session = fakeDiscTrack(jaguarSectors($loader, byteswapped: true, firstSector: 10), 10);
+    $second = fakeDiscTrack(jaguarSplit($logical, true, 300), 300);
+
+    return fn (int|SpecialTrack $track): DiscTrack => $track === SpecialTrack::FirstOfSecondSession ? $session : $second;
+}
+
+/**
+ * fill_image of test/hash/hash_data.c of rcheevos: the deterministic bytes
+ * its Jaguar CD images are made of, written here on their own so the vectors
+ * do not depend on the logic of the hasher.
+ */
+function rcheevosFillImage(int $size): string
+{
+    $signed = fn (int $value): int => (($value & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000;
+    $seed = $signed($size ^ ($size >> 8) ^ (($size - 1) * 25387));
+    $xors = [2 => 0xFF, 3 => 0xA5, 4 => 0xC3, 5 => 0x96, 6 => 0x78, 7 => 0x78];
+    $bytes = '';
+
+    while ($size > 0) {
+        $kind = $seed & 0xFF;
+
+        if ($kind === 0) {
+            $count = (($seed >> 8) & 0x3F) & ~($size & 0x0F);
+            $count = $count === 0 ? 1 : $count;
+            $value = 0;
+        } elseif ($kind === 1) {
+            $count = (($seed >> 8) & 0x07) + 1;
+            $value = ($seed >> 16) & 0xFF;
+        } elseif ($kind <= 7) {
+            $count = (($seed >> 8) & 0x03) + 1;
+            $value = (($seed >> 16) & 0xFF) ^ $xors[$kind];
+        } else {
+            $count = 1;
+            $value = (($seed >> 8) ^ ($seed >> 16)) & 0xFF;
+        }
+
+        $count = min($count, $size);
+        $bytes .= str_repeat(chr($value), $count);
+        $size -= $count;
+        $seed = ($seed * 0x41C64E6D + 12345) & 0x7FFFFFFF;
+    }
+
+    return $bytes;
+}
+
+/**
+ * generate_jaguarcd_bin of test/hash/hash_data.c of rcheevos: the raw bytes of
+ * a Jaguar CD track, a multiple of 2352 bytes, swapped by pairs when asked.
+ */
+function rcheevosJaguarImage(int $headerOffset, int $binarySize, bool $byteswapped): string
+{
+    $size = intdiv($binarySize + 64 + 32 + 8 + 2351, 2352) * 2352;
+    $image = str_repeat("\0", $size);
+    $header = str_repeat('ATRI', 16) . 'ATARI APPROVED DATA HEADER ATRI ';
+    $image = substr_replace($image, $header, $headerOffset, 96);
+    $image[$headerOffset + 64 + 32 + 2] = "\xA0";
+    $image[$headerOffset + 64 + 32 + 4 + 1] = chr(($binarySize >> 16) & 0xFF);
+    $image[$headerOffset + 64 + 32 + 4 + 2] = chr(($binarySize >> 8) & 0xFF);
+    $image[$headerOffset + 64 + 32 + 4 + 3] = chr($binarySize & 0xFF);
+
+    $dataOffset = $headerOffset + 64 + 32 + 8;
+    $image = substr_replace($image, rcheevosFillImage($size - $dataOffset), $dataOffset, $size - $dataOffset);
+
+    if ($byteswapped) {
+        for ($index = 0; $index < $size; $index += 2) {
+            [$image[$index], $image[$index + 1]] = [$image[$index + 1], $image[$index]];
+        }
+    }
+
+    return $image;
 }

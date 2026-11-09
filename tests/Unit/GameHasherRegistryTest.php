@@ -8,6 +8,7 @@ use Boquizo\RaHasher\Hashers\ArduboyHasher;
 use Boquizo\RaHasher\Hashers\DreamcastHasher;
 use Boquizo\RaHasher\Hashers\GameCubeHasher;
 use Boquizo\RaHasher\Hashers\HeaderSkippingHasher;
+use Boquizo\RaHasher\Hashers\JaguarCdHasher;
 use Boquizo\RaHasher\Hashers\NeoGeoCdHasher;
 use Boquizo\RaHasher\Hashers\Nintendo64Hasher;
 use Boquizo\RaHasher\Hashers\NintendoDsHasher;
@@ -45,6 +46,7 @@ it('hashes each supported system with its method', function (int $systemId, stri
     '3do' => [43, ThreeDoHasher::class],
     'neo geo cd' => [56, NeoGeoCdHasher::class],
     'pc engine cd' => [76, PcEngineCdHasher::class],
+    'atari jaguar cd' => [77, JaguarCdHasher::class],
     'pc-fx' => [49, PcFxHasher::class],
     'dreamcast' => [40, DreamcastHasher::class],
 ]);

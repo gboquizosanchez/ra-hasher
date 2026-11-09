@@ -284,3 +284,15 @@ it('prints the native hash of the file given as it is, or exits with 1 when it c
     expect($rom)->toEqual(new CommandResult(md5('rom') . PHP_EOL))
         ->and($playlist)->toEqual(new CommandResult('', '', 1));
 });
+
+it('hashes the DiscJuggler images of Atari Jaguar CD natively', function (): void {
+    $program = jaguarProgram(3000);
+    $path = cdiOnDisk($this->directory, cdiImage([
+        [['mode' => 0, 'sectorBytes' => 2352, 'pregap' => 150, 'data' => str_repeat('a', 2352)]],
+        [['mode' => 0, 'sectorBytes' => 2352, 'pregap' => 150, 'data' => implode('', jaguarSectors($program, 64, true))]],
+    ]));
+    $runner = FakeCommandRunner::printing(RA_HASHER_HASH);
+
+    expect(raHasherWith($runner, $this->temporary)->hash(new SplFileInfo($path), 77))->toBe(md5($program))
+        ->and($runner->runs)->toBe([]);
+});

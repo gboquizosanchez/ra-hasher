@@ -118,6 +118,7 @@ $raHasher = new RaHasher($raHasherPath, $dolphinToolPath, new MyCommandRunner())
 | Text with normalised line endings | Arduboy (Intel HEX) |
 | File name | Arcade |
 | Disc (ISO, BIN/CUE, CHD) | PlayStation, PlayStation 2, PSP, Sega CD, Sega Saturn, Dreamcast, Neo Geo CD, 3DO, PC Engine CD, PC-FX |
+| Disc (DiscJuggler CDI) | Atari Jaguar CD |
 | Nintendo disc | GameCube (ISO, RVZ), Wii (ISO, WBFS, WAD) |
 
 Every other system, and the cases above the native hashers leave aside (`.m3u` playlists, CHDs with Huffman hunks…), goes to RAHasher when you use `RaHasher`.

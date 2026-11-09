@@ -10,6 +10,7 @@ use Boquizo\RaHasher\Hashers\DreamcastHasher;
 use Boquizo\RaHasher\Hashers\GameCubeHasher;
 use Boquizo\RaHasher\Hashers\GuardedHasher;
 use Boquizo\RaHasher\Hashers\HeaderSkippingHasher;
+use Boquizo\RaHasher\Hashers\JaguarCdHasher;
 use Boquizo\RaHasher\Hashers\NeoGeoCdHasher;
 use Boquizo\RaHasher\Hashers\Nintendo64Hasher;
 use Boquizo\RaHasher\Hashers\NintendoDsHasher;
@@ -85,6 +86,7 @@ final class GameHasherRegistry
             $systemId === 43 => new ThreeDoHasher(),
             $systemId === 56 => new NeoGeoCdHasher(),
             $systemId === 76 => new PcEngineCdHasher(),
+            $systemId === 77 => new JaguarCdHasher(),
             $systemId === 49 => new PcFxHasher(),
             $systemId === 40 => new DreamcastHasher(),
             $systemId === 12 => new PlayStationHasher(),
